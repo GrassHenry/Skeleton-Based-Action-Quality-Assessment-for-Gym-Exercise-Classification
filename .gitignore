@@ -1,0 +1,10 @@
+# Environments
+.env
+.venv
+
+# data
+data/
+
+__pycache__
+
+Archive/
