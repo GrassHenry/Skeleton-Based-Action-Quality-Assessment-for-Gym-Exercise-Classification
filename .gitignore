@@ -4,7 +4,8 @@
 
 # data
 project/data/
-project/outputs/
+
+project/outputs/checkpoints
 
 __pycache__
 
