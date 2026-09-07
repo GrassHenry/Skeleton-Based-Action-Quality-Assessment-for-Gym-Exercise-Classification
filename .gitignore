@@ -3,7 +3,8 @@
 .venv
 
 # data
-data/
+project/data/
+project/outputs/
 
 __pycache__
 
