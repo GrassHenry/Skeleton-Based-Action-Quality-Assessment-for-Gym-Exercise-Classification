@@ -6,7 +6,8 @@ scikit-learn
 matplotlib
 seaborn
 tqdm
-opencv-python
+opencv-python<5
+mediapipe==0.10.21
 timm
 einops
 torchmetrics

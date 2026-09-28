@@ -4,8 +4,10 @@
 
 # data
 project/data/
+project/processed_data/
 
 project/outputs/checkpoints
+project/outputs/video_cache
 
 __pycache__
 

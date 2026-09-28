@@ -1,7 +1,3 @@
-"""Configuration for the AttentiveSkel-3D training pipeline."""
-from pathlib import Path
-import torch
-
 """Central configuration for the exercise-quality video classifier."""
 from pathlib import Path
 
@@ -20,18 +16,30 @@ CLASS_NAMES = ["good", "bad"]
 NUM_CLASSES = 2
 NUM_FRAMES = 32
 FRAME_SIZE = 224
+SKELETON_FRAMES = 16
+SKELETON_FEATURES = 132
+SKELETON_EXERCISE_FILTER = "squat"
+AUGMENT_TRAIN = False
 
-# Training hyperparameters.
+# Training hyperparameters. Use CLI overrides for low-memory experiments.
 BATCH_SIZE = 8
+GRADIENT_ACCUMULATION_STEPS = 1
 EPOCHS = 40
 LR = 1e-3
 WEIGHT_DECAY = 1e-4
 NUM_WORKERS = 0  # Safe default for Windows and notebook execution.
 EARLY_STOPPING_PATIENCE = 10
 PIN_MEMORY = torch.cuda.is_available()
+CACHE_VIDEO_FRAMES = True
+VIDEO_CACHE_DIR = OUTPUT_DIR / "video_cache"
+
+# Practical fast/low-memory presets: 16 frames at 112px is usually a good start.
+FAST_NUM_FRAMES = 16
+FAST_FRAME_SIZE = 112
 
 # ViT weights are opt-in so a first run works without downloading weights.
 PRETRAINED_VIT = False
+PRETRAINED_3DCNN = True
 VIT_FREEZE_BACKBONE = False
 TEMPORAL_DIM = 256
 TEMPORAL_HEADS = 8

@@ -26,8 +26,11 @@ def set_seed(seed: int = 42):
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
-    torch.backends.cudnn.deterministic = True
-    torch.backends.cudnn.benchmark = False
+    # Deterministic cuDNN kernels are substantially slower for 3D convolutions.
+    # Seeds still make data/model initialization repeatable while benchmarking
+    # lets cuDNN choose a fast kernel for the fixed video shape.
+    torch.backends.cudnn.deterministic = False
+    torch.backends.cudnn.benchmark = torch.cuda.is_available()
 
 
 def count_parameters(model: torch.nn.Module) -> int:
