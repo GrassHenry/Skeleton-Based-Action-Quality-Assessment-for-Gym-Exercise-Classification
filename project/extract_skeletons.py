@@ -1,10 +1,11 @@
-"""Extract fixed-length MediaPipe pose sequences from exercise videos.
+"""Extract continuous MediaPipe pose sequences from exercise videos.
 
 Example:
     python extract_skeletons.py --input_dir ./data --output_dir ./processed_data
 
-Each output array has shape ``(16, 132)``: 33 landmarks multiplied by
-``x, y, z, visibility``. Frames without a detected pose remain zero-filled.
+Each output array has shape ``(total_frames, 136)``: 33 landmarks multiplied
+by ``x, y, z, visibility`` plus four biomechanical angle features. Frames
+without a detected pose remain zero-filled.
 """
 import argparse
 from pathlib import Path
@@ -16,10 +17,11 @@ from tqdm import tqdm
 
 
 VIDEO_EXTENSIONS = {".mp4", ".avi"}
-NUM_FRAMES = 16
 NUM_LANDMARKS = 33
 FEATURES_PER_LANDMARK = 4
-FEATURE_COUNT = NUM_LANDMARKS * FEATURES_PER_LANDMARK
+COORDINATE_FEATURE_COUNT = NUM_LANDMARKS * FEATURES_PER_LANDMARK
+ANGLE_FEATURE_COUNT = 4
+FEATURE_COUNT = COORDINATE_FEATURE_COUNT + ANGLE_FEATURE_COUNT
 
 
 def normalize_skeleton(sequence: np.ndarray) -> np.ndarray:
@@ -29,6 +31,32 @@ def normalize_skeleton(sequence: np.ndarray) -> np.ndarray:
     hip_midpoint = (landmarks[:, 23, :3] + landmarks[:, 24, :3]) / 2.0
     landmarks[:, :, :3] -= hip_midpoint[:, None, :]
     return landmarks.reshape(sequence.shape).astype(np.float32, copy=False)
+
+
+def _joint_angle(points: np.ndarray, first: int, middle: int, last: int) -> np.ndarray:
+    """Return angle ABC in degrees for every frame in a landmark sequence."""
+    vector_a = points[:, first, :3] - points[:, middle, :3]
+    vector_b = points[:, last, :3] - points[:, middle, :3]
+    denominator = np.linalg.norm(vector_a, axis=1) * np.linalg.norm(vector_b, axis=1)
+    cosine = np.divide(
+        np.sum(vector_a * vector_b, axis=1), denominator,
+        out=np.zeros_like(denominator), where=denominator > 1e-8,
+    )
+    angles = np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0))).astype(np.float32)
+    return np.where(denominator > 1e-8, angles, 0.0).astype(np.float32)
+
+
+def calculate_squat_angles(sequence: np.ndarray) -> np.ndarray:
+    """Calculate left/right knee flexion and hip hinge angles per frame."""
+    points = sequence[:, :COORDINATE_FEATURE_COUNT].reshape(
+        -1, NUM_LANDMARKS, FEATURES_PER_LANDMARK)
+    angles = np.column_stack((
+        _joint_angle(points, 23, 25, 27),  # left hip-knee-ankle
+        _joint_angle(points, 24, 26, 28),  # right hip-knee-ankle
+        _joint_angle(points, 11, 23, 25),  # left shoulder-hip-knee
+        _joint_angle(points, 12, 24, 26),  # right shoulder-hip-knee
+    ))
+    return angles
 
 
 def iter_videos(input_dir: Path) -> Iterable[Path]:
@@ -57,18 +85,19 @@ def _create_pose_detector(mp):
 
 
 def _detect_landmarks(detector_kind, detector, mp, rgb_frame):
-    """Return the first detected pose's 33 landmarks for either API."""
+    """Return the first detected pose's real-world 33 landmarks."""
     if detector_kind == "solutions":
         result = detector.process(rgb_frame)
-        return result.pose_landmarks.landmark if result.pose_landmarks else None
+        return (result.pose_world_landmarks.landmark
+                if result.pose_world_landmarks else None)
 
     image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
     result = detector.detect(image)
     return result.pose_landmarks[0] if result.pose_landmarks else None
 
 
-def extract_video(video_path: Path, num_frames: int = NUM_FRAMES) -> np.ndarray:
-    """Extract up to ``num_frames`` poses and zero-pad the remaining sequence."""
+def extract_video(video_path: Path) -> np.ndarray:
+    """Extract one skeleton row for every frame in ``video_path``."""
     try:
         import mediapipe as mp
     except ImportError as error:
@@ -76,37 +105,42 @@ def extract_video(video_path: Path, num_frames: int = NUM_FRAMES) -> np.ndarray:
             "MediaPipe is required for extraction. Install it with "
             "'pip install mediapipe' or 'pip install -r requirements.txt'."
         ) from error
-    sequence = np.zeros((num_frames, FEATURE_COUNT), dtype=np.float32)
     capture = cv2.VideoCapture(str(video_path))
     if not capture.isOpened():
         raise RuntimeError(f"Could not open video: {video_path}")
 
     detector_kind, detector = _create_pose_detector(mp)
+    coordinate_frames = []
     try:
-        frame_index = 0
-        while frame_index < num_frames:
+        while True:
             success, frame = capture.read()
             if not success:
                 break
             rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             landmarks = _detect_landmarks(detector_kind, detector, mp, rgb_frame)
             if landmarks:
-                sequence[frame_index] = np.asarray(
+                coordinate_frame = np.asarray(
                     [[landmark.x, landmark.y, landmark.z, landmark.visibility]
                      for landmark in landmarks],
                     dtype=np.float32,
                 ).reshape(-1)
-            frame_index += 1
+            else:
+                coordinate_frame = np.zeros(COORDINATE_FEATURE_COUNT, dtype=np.float32)
+            coordinate_frames.append(coordinate_frame)
     finally:
         if hasattr(detector, "close"):
             detector.close()
         capture.release()
 
-    return normalize_skeleton(sequence)
+    coordinate_sequence = np.asarray(coordinate_frames, dtype=np.float32)
+    if coordinate_sequence.size == 0:
+        coordinate_sequence = np.empty((0, COORDINATE_FEATURE_COUNT), dtype=np.float32)
+    normalized = normalize_skeleton(coordinate_sequence)
+    angles = calculate_squat_angles(normalized)
+    return np.concatenate((normalized, angles), axis=1)
 
 
-def process_dataset(input_dir: Path, output_dir: Path,
-                    num_frames: int = NUM_FRAMES) -> tuple[int, int]:
+def process_dataset(input_dir: Path, output_dir: Path) -> tuple[int, int]:
     """Extract all videos, preserving paths and good/bad directory labels."""
     videos = list(iter_videos(input_dir))
     if not videos:
@@ -121,8 +155,8 @@ def process_dataset(input_dir: Path, output_dir: Path,
         output_path = output_dir / relative_path
         output_path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            skeleton = extract_video(video_path, num_frames=num_frames)
-            if skeleton.shape != (num_frames, FEATURE_COUNT):
+            skeleton = extract_video(video_path)
+            if skeleton.ndim != 2 or skeleton.shape[1] != FEATURE_COUNT:
                 raise ValueError(f"Unexpected output shape: {skeleton.shape}")
             np.save(output_path, skeleton)
             succeeded += 1
@@ -138,17 +172,12 @@ def parse_args() -> argparse.Namespace:
                         help="Root directory containing exercise/good and exercise/bad")
     parser.add_argument("--output_dir", type=Path, default=Path("./processed_data"),
                         help="Directory for mirrored .npy skeleton files")
-    parser.add_argument("--num_frames", type=int, default=NUM_FRAMES,
-                        help="Fixed sequence length; defaults to 16")
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
-    if args.num_frames <= 0:
-        raise ValueError("--num_frames must be positive")
-    succeeded, failed = process_dataset(
-        args.input_dir, args.output_dir, num_frames=args.num_frames)
+    succeeded, failed = process_dataset(args.input_dir, args.output_dir)
     print(f"Completed: {succeeded} videos saved, {failed} failures")
 
 

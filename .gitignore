@@ -5,6 +5,14 @@
 # data
 project/data/
 project/processed_data/
+project/segmented_data/
+project/raw_skeletons/
+project/outputs/
+project/*.npy
+project/**/*.npy
+project/**/*.mp4
+project/**/*.avi
+project/**/*.pth
 
 project/outputs/checkpoints
 project/outputs/video_cache

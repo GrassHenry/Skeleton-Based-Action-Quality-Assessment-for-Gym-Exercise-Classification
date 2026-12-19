@@ -1,13 +1,9 @@
 torch>=1.10
-torchvision
 numpy
-pandas
+scipy
 scikit-learn
 matplotlib
 seaborn
 tqdm
 opencv-python<5
 mediapipe==0.10.21
-timm
-einops
-torchmetrics
